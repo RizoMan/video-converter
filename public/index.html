@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Convertidor TS a MP4</title>
+    <style>
+        /* ... (mismo CSS que antes) ... */
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+
+        .container {
+            background-color: white;
+            padding: 2rem;
+            border-radius: 10px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        h1 {
+            text-align: center;
+            color: #2c3e50;
+            margin-bottom: 2rem;
+        }
+
+        .upload-area {
+            border: 2px dashed #3498db;
+            border-radius: 8px;
+            padding: 2rem;
+            text-align: center;
+            margin-bottom: 1rem;
+            cursor: pointer;
+            transition: background-color 0.3s;
+        }
+
+        .upload-area:hover {
+            background-color: #f7f9fc;
+        }
+
+        .upload-area.dragover {
+            background-color: #e1f0fa;
+            border-color: #2980b9;
+        }
+
+        .file-input {
+            display: none;
+        }
+
+        .progress-container {
+            margin-top: 1rem;
+            display: none;
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 20px;
+            background-color: #eee;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        .progress {
+            width: 0%;
+            height: 100%;
+            background-color: #3498db;
+            transition: width 0.3s;
+        }
+
+        .status {
+            margin-top: 1rem;
+            text-align: center;
+            color: #666;
+        }
+
+        .button {
+            background-color: #3498db;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 1rem;
+            transition: background-color 0.3s;
+        }
+
+        .button:hover {
+            background-color: #2980b9;
+        }
+
+        .button:disabled {
+            background-color: #bdc3c7;
+            cursor: not-allowed;
+        }
+
+        .file-list {
+            margin-top: 1rem;
+        }
+
+        .file-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0.5rem;
+            background-color: #f7f9fc;
+            border-radius: 5px;
+            margin-bottom: 0.5rem;
+        }
+
+        .file-name {
+            flex-grow: 1;
+            margin-right: 1rem;
+        }
+        .error {
+            background-color: #fee2e2;
+            border: 1px solid #ef4444;
+            color: #dc2626;
+            padding: 1rem;
+            border-radius: 0.5rem;
+            margin: 1rem 0;
+            white-space: pre-wrap;
+            font-family: monospace;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Convertidor TS a MP4</h1>
+        
+        <div class="upload-area" id="dropZone">
+            <p>Arrastra archivos .ts aquí o</p>
+            <button class="button" onclick="document.getElementById('fileInput').click()">
+                Seleccionar archivos
+            </button>
+            <input type="file" id="fileInput" class="file-input" accept=".ts">
+        </div>
+
+        <div class="progress-container" id="progressContainer">
+            <div class="progress-bar">
+                <div class="progress" id="progressBar"></div>
+            </div>
+            <div class="status" id="status">Preparando...</div>
+        </div>
+
+        <div class="error" id="error" style="display: none;"></div>
+    </div>
+
+    <script>
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+        const progressContainer = document.getElementById('progressContainer');
+        const progressBar = document.getElementById('progressBar');
+        const status = document.getElementById('status');
+        const error = document.getElementById('error');
+
+        // Función para mostrar errores
+        function showError(message, details) {
+            error.style.display = 'block';
+            error.textContent = `Error: ${message}\n\nDetalles: ${details || 'No hay detalles adicionales'}`;
+            progressContainer.style.display = 'none';
+        }
+
+        // Función para limpiar errores
+        function clearError() {
+            error.style.display = 'none';
+            error.textContent = '';
+        }
+
+        async function convertFile(file) {
+            let eventSource = null;
+            try {
+                clearError();
+                progressContainer.style.display = 'block';
+                status.textContent = 'Iniciando subida...';
+                progressBar.style.width = '0%';
+
+                const formData = new FormData();
+                formData.append('file', file);
+
+                const response = await fetch('/convert', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (!response.ok || data.error) {
+                    throw new Error(data.message || 'Error al iniciar la conversión');
+                }
+
+                const jobId = data.jobId;
+                status.textContent = 'Procesando video...';
+
+                // Conectar a SSE para progreso en tiempo real
+                eventSource = new EventSource(`/progress/${jobId}`);
+
+                eventSource.onmessage = (event) => {
+                    const progressData = JSON.parse(event.data);
+                    
+                    if (progressData.percent) {
+                        const percent = Math.min(Math.max(progressData.percent, 0), 100);
+                        progressBar.style.width = `${percent}%`;
+                        status.textContent = `Procesando: ${Math.round(percent)}%`;
+                    }
+
+                    if (progressData.status === 'completed') {
+                        eventSource.close();
+                        progressBar.style.width = '100%';
+                        status.textContent = 'Conversión completada. Descargando...';
+
+                        const link = document.createElement('a');
+                        link.href = progressData.outputFile;
+                        link.download = file.name.replace('.ts', '.mp4');
+                        document.body.appendChild(link);
+                        link.click();
+                        document.body.removeChild(link);
+
+                        setTimeout(() => {
+                            progressContainer.style.display = 'none';
+                        }, 3000);
+                    } else if (progressData.status === 'error') {
+                        eventSource.close();
+                        showError('Error en la conversión', progressData.message || 'Error desconocido');
+                    }
+                };
+
+                eventSource.onerror = (err) => {
+                    console.error('Error en EventSource:', err);
+                    eventSource.close();
+                    // No mostramos error aquí necesariamente porque puede ser una desconexión normal al finalizar
+                };
+
+            } catch (error) {
+                if (eventSource) eventSource.close();
+                console.error('Error detallado:', error);
+                showError('Error en el proceso', error.message);
+            }
+        }
+
+        // Manejar el arrastre de archivos
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, preventDefaults);
+            document.body.addEventListener(eventName, preventDefaults);
+        });
+
+        function preventDefaults(e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
+        // Efectos visuales durante el arrastre
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropZone.addEventListener(eventName, highlight);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, unhighlight);
+        });
+
+        function highlight() {
+            dropZone.classList.add('dragover');
+        }
+
+        function unhighlight() {
+            dropZone.classList.remove('dragover');
+        }
+
+        // Manejar archivos
+        dropZone.addEventListener('drop', handleDrop);
+        fileInput.addEventListener('change', handleFiles);
+
+        function handleDrop(e) {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            handleFiles({ target: { files } });
+        }
+
+        function handleFiles(e) {
+            const files = Array.from(e.target.files);
+            files.forEach(file => {
+                console.log('Procesando archivo:', {
+                    nombre: file.name,
+                    tamaño: file.size,
+                    tipo: file.type
+                });
+                
+                if (file.name.toLowerCase().endsWith('.ts')) {
+                    convertFile(file);
+                } else {
+                    showError('Tipo de archivo no válido', 'Solo se permiten archivos .ts');
+                }
+            });
+        }
+    </script>
+</body>
+</html>
